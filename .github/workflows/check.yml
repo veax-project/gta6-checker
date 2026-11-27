@@ -1,0 +1,59 @@
+name: check
+
+# Réveil toutes les 5 minutes ; le script décide s'il est l'heure de vérifier
+# (créneau tiré au hasard entre 15 et 30 minutes après la vérification
+# précédente). GitHub peut retarder un réveil de quelques minutes en période
+# chargée : le rythme réel reste irrégulier, c'est voulu.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Vérifier tout de suite"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dernier état connu
+        run: |
+          git fetch -q origin status 2>/dev/null && git show origin/status:status.json > prev.json || echo '{}' > prev.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Vérifier si c'est l'heure
+        id: check
+        run: node check.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force && '1' || '' }}
+
+      # Un seul commit sur la branche « status », remplacé à chaque fois :
+      # l'historique ne grossit pas.
+      - name: Publier status.json
+        if: steps.check.outputs.due == 'true'
+        run: |
+          cd out
+          git init -q -b status
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add status.json
+          git commit -qm "check"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" status
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
